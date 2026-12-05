@@ -32,9 +32,14 @@ npm run dev            # restarts on file changes
 
 | Route | Purpose |
 | --- | --- |
+| `GET /` | Shows the API is working (also used by the keep-alive ping) |
 | `GET /api/site/status` | Is the website active or expired (used by the frontend) |
 | `GET /api/news`, `GET /api/news/:slug` | Published news, public |
 | `/api/admin/*` | Admin panel; needs a bearer token from `POST /api/admin/auth/login` |
 | `/api/auth/*` | Existing user signup, login, dashboard and payment proof |
 
 When the expiry date set by the super admin has passed, `/api/auth/*` and `/api/news/*` answer `503 SITE_EXPIRED`. The client's admin key is refused, but the super admin key keeps working so the plan can be renewed.
+
+## Keep-alive
+
+On Render the server calls its own `/` every 11 minutes (`utils/keepAlive.js`), so the free instance does not go to sleep. It uses `RENDER_EXTERNAL_URL`, which Render sets, unless `KEEP_ALIVE_URL` is set. It is off when running locally.

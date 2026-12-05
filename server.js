@@ -9,6 +9,7 @@ const siteRoutes = require('./routes/site');
 const adminRoutes = require('./routes/admin');
 const siteGuard = require('./middleware/siteGuard');
 const { configuredKeys } = require('./middleware/adminAuth');
+const keepAlive = require('./utils/keepAlive');
 
 const app = express();
 
@@ -29,6 +30,17 @@ app.use(express.json({ limit: '1mb' }));
 connectDB();
 
 // Routes
+// Root: shows the API is up. Also the target of the keep-alive ping, so it is
+// never blocked by the website expiry.
+app.get('/', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({
+        status: 'ok',
+        message: 'BioinformaticLab API is working',
+        uptimeSeconds: Math.round(process.uptime()),
+        time: new Date().toISOString(),
+    });
+});
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 app.use('/api/site', siteRoutes);
 app.use('/api/admin', adminRoutes);
@@ -67,4 +79,7 @@ if (!roles.length) console.warn('Admin panel: SUPER_ADMIN_KEY / ADMIN_KEY are no
 else console.log(`Admin panel keys loaded for: ${roles.join(', ')}`);
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+    keepAlive();
+});
