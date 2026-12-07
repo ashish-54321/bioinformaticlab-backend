@@ -43,3 +43,16 @@ When the expiry date set by the super admin has passed, `/api/auth/*` and `/api/
 ## Keep-alive
 
 On Render the server calls its own `/` every 11 minutes (`utils/keepAlive.js`), so the free instance does not go to sleep. It uses `RENDER_EXTERNAL_URL`, which Render sets, unless `KEEP_ALIVE_URL` is set. It is off when running locally.
+
+## News videos
+
+A post can have one video: a YouTube link or an uploaded file.
+
+- **YouTube:** only the 11-character video id is stored. The link is checked with YouTube oEmbed (exists and embeddable).
+- **Uploads:** the admin's browser uploads straight to Cloudinary in 6 MB chunks, using parameters signed by `POST /api/admin/news/video-upload/signature`, so files never pass through this server. The limit is 100 MB, which is Cloudinary's free-plan limit.
+  - Cloudinary builds a compressed copy in the background: at most 1280 px, H.264/AAC MP4.
+  - The player tries the compressed copy first and falls back to the original.
+- **Cleanup:** new uploads carry the tag `bil_pending_video` until a post using them is saved. A job every 6 hours deletes pending uploads older than 24 hours that no post uses.
+  - Videos removed in the editor are deleted at once.
+  - Videos replaced or belonging to deleted posts are deleted after saving.
+- **Folder:** `CLOUDINARY_NEWS_VIDEO_FOLDER` (default `bioinformaticlab/news-videos`).

@@ -10,6 +10,7 @@ const adminRoutes = require('./routes/admin');
 const siteGuard = require('./middleware/siteGuard');
 const { configuredKeys } = require('./middleware/adminAuth');
 const keepAlive = require('./utils/keepAlive');
+const { startVideoCleanup } = require('./services/videoService');
 
 const app = express();
 
@@ -82,4 +83,6 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
     keepAlive();
+    // removes videos uploaded in the editor but never saved in a news post
+    startVideoCleanup();
 });

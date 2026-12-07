@@ -32,6 +32,26 @@ function parseImageOrder(raw) {
     }
 }
 
+// The editor sends the video as a JSON string. Field missing = keep the
+// current video; unreadable = an error object the route reports.
+function parseVideoInput(raw) {
+    if (raw === undefined) return undefined;
+    if (raw === '' || raw === 'null') return { kind: 'none' };
+    try {
+        const v = JSON.parse(raw);
+        if (!v || typeof v !== 'object') return { kind: 'invalid' };
+        return {
+            kind: str(v.kind),
+            id: v.id === undefined ? undefined : str(v.id).slice(0, 300),
+            url: v.url === undefined ? undefined : str(v.url).slice(0, 300),
+            publicId: v.publicId === undefined ? undefined : str(v.publicId).slice(0, 220),
+            duration: v.duration,
+        };
+    } catch {
+        return { kind: 'invalid' };
+    }
+}
+
 function isHttpUrl(value) {
     try {
         const u = new URL(value);
@@ -80,4 +100,4 @@ function validateNewsInput(body) {
     return { errors, data };
 }
 
-module.exports = { validateNewsInput, parseImageOrder, readingMinutes };
+module.exports = { validateNewsInput, parseImageOrder, parseVideoInput, readingMinutes };

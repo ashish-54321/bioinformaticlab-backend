@@ -2,15 +2,30 @@ const express = require('express');
 const mongoose = require('mongoose');
 const News = require('../../models/News');
 const { newsImages } = require('../../middleware/newsUpload');
-const { validateNewsInput, parseImageOrder } = require('../../utils/newsInput');
+const { validateNewsInput, parseImageOrder, parseVideoInput } = require('../../utils/newsInput');
 const { uniqueSlug, slugify, escapeRegex } = require('../../utils/slugify');
 const { uploadMany, deleteMany } = require('../../services/imageService');
+const videoService = require('../../services/videoService');
+const { coverOf, videoKind } = require('../../utils/newsMedia');
 const { logActivity } = require('../../utils/activity');
 const { NEWS_LIMITS } = require('../../config/constants');
 
 const router = express.Router();
 
-const COVER_REQUIRED = 'Add at least one image before publishing. The first image is used as the cover.';
+const COVER_REQUIRED = 'Add a photo or a video before publishing. The first photo (or the video) is used as the cover.';
+
+// Resolves the "video" field of a create/update request.
+// Returns { video } (undefined = keep current) or puts an error in `errors`.
+async function videoFromRequest(req, existing, errors) {
+    const input = parseVideoInput(req.body.video);
+    if (input && input.kind === 'invalid') {
+        errors.video = 'The video information was not readable. Please add the video again.';
+        return undefined;
+    }
+    const { video, error } = await videoService.resolveVideoInput(input, existing);
+    if (error) errors.video = error;
+    return video;
+}
 
 function badRequest(res, errors, message = 'Please fix the highlighted fields.') {
     return res.status(400).json({ message, errors });
@@ -53,7 +68,7 @@ function planImages(order, existingImages, files) {
     return { plan, newFiles };
 }
 
-const listFields = 'title slug category status views images publishedAt createdAt updatedAt readingMinutes';
+const listFields = 'title slug category status views images video publishedAt createdAt updatedAt readingMinutes';
 
 function toListItem(doc) {
     return {
@@ -63,8 +78,9 @@ function toListItem(doc) {
         category: doc.category,
         status: doc.status,
         views: doc.views,
-        cover: doc.images && doc.images[0] ? doc.images[0] : null,
+        cover: coverOf(doc),
         imageCount: (doc.images || []).length,
+        videoKind: videoKind(doc),
         publishedAt: doc.publishedAt,
         createdAt: doc.createdAt,
         updatedAt: doc.updatedAt,
@@ -104,6 +120,31 @@ router.get('/', async (req, res) => {
     });
 });
 
+// GET /api/admin/news/youtube-info?url=...: checks a pasted YouTube link
+router.get('/youtube-info', async (req, res) => {
+    const id = videoService.parseYouTubeId(req.query.url);
+    if (!id) {
+        return res.status(400).json({ message: 'That is not a valid YouTube link. Copy the link from the YouTube “Share” button and paste it here.' });
+    }
+    const info = await videoService.youTubeInfo(id);
+    if (!info.ok) return res.status(400).json({ message: info.message });
+    const thumbnail = await videoService.bestYouTubeThumbnail(id);
+    res.json({ id, title: info.title, author: info.author, thumbnail, unverified: !!info.unverified });
+});
+
+// POST /api/admin/news/video-upload/signature: lets the browser upload a
+// video straight to Cloudinary (the file never passes through this server)
+router.post('/video-upload/signature', (req, res) => {
+    res.json(videoService.signVideoUpload());
+});
+
+// POST /api/admin/news/video-upload/discard { publicId }: deletes a video that
+// was uploaded in the editor but removed again before the post was saved
+router.post('/video-upload/discard', async (req, res) => {
+    const deleted = await videoService.discardPendingVideo(req.body && req.body.publicId);
+    res.json({ deleted });
+});
+
 router.get('/:id', async (req, res) => {
     const news = await findNews(req.params.id);
     if (!news) return res.status(404).json({ message: 'News post not found.' });
@@ -115,7 +156,8 @@ router.post('/', newsImages, async (req, res) => {
     const files = req.files || [];
     const { plan, newFiles, error } = planImages(parseImageOrder(req.body.imageOrder), [], files);
     if (error) errors.images = error;
-    else if (data.status === 'published' && plan.length === 0) errors.images = COVER_REQUIRED;
+    const video = (await videoFromRequest(req, null, errors)) || null;
+    if (!error && data.status === 'published' && plan.length === 0 && !video && !errors.video) errors.images = COVER_REQUIRED;
     if (Object.keys(errors).length) return badRequest(res, errors);
 
     const uploaded = await uploadMany(newFiles);
@@ -127,6 +169,7 @@ router.post('/', newsImages, async (req, res) => {
             ...data,
             slug,
             images,
+            video,
             publishedAt: data.status === 'published' ? new Date() : null,
             createdByRole: req.admin.role,
             updatedByRole: req.admin.role,
@@ -140,6 +183,7 @@ router.post('/', newsImages, async (req, res) => {
             slug = await uniqueSlug(`${slug}-${Date.now().toString(36)}`);
             news = await News.create({ ...doc, slug });
         }
+        if (video && video.kind === 'upload') await videoService.markVideoSaved(video.publicId);
         logActivity(req, req.admin.role, 'news_created', news.title);
         return res.status(201).json({ message: data.status === 'published' ? 'News published.' : 'Draft saved.', news });
     } catch (err) {
@@ -156,7 +200,10 @@ router.put('/:id', newsImages, async (req, res) => {
     const files = req.files || [];
     const { plan, newFiles, error } = planImages(parseImageOrder(req.body.imageOrder), news.images, files);
     if (error) errors.images = error;
-    else if (data.status === 'published' && plan.length === 0) errors.images = COVER_REQUIRED;
+    const oldVideo = news.video ? { kind: news.video.kind, publicId: news.video.publicId } : null;
+    const requestedVideo = await videoFromRequest(req, news.video, errors);
+    const video = requestedVideo === undefined ? news.video : requestedVideo;
+    if (!error && data.status === 'published' && plan.length === 0 && !video && !errors.video) errors.images = COVER_REQUIRED;
     if (Object.keys(errors).length) return badRequest(res, errors);
 
     const uploaded = await uploadMany(newFiles);
@@ -183,6 +230,7 @@ router.put('/:id', newsImages, async (req, res) => {
         news.tags = data.tags;
         news.readingMinutes = data.readingMinutes;
         news.images = images;
+        news.video = video || null;
         news.status = data.status;
         if (data.status === 'published' && !news.publishedAt) news.publishedAt = new Date();
         news.updatedByRole = req.admin.role;
@@ -193,6 +241,9 @@ router.put('/:id', newsImages, async (req, res) => {
     }
 
     await deleteMany(removedIds);
+    const newVideoId = video && video.kind === 'upload' ? video.publicId : null;
+    if (newVideoId && (!oldVideo || oldVideo.publicId !== newVideoId)) await videoService.markVideoSaved(newVideoId);
+    if (oldVideo && oldVideo.kind === 'upload' && oldVideo.publicId !== newVideoId) await videoService.deleteVideo(oldVideo.publicId);
     logActivity(req, req.admin.role, 'news_updated', news.title);
     return res.json({ message: 'Changes saved.', news });
 });
@@ -201,7 +252,7 @@ router.patch('/:id/status', async (req, res) => {
     const news = await findNews(req.params.id);
     if (!news) return res.status(404).json({ message: 'News post not found.' });
     const status = req.body && req.body.status === 'draft' ? 'draft' : 'published';
-    if (status === 'published' && news.images.length === 0) {
+    if (status === 'published' && news.images.length === 0 && !news.video) {
         return badRequest(res, { images: COVER_REQUIRED }, COVER_REQUIRED);
     }
     news.status = status;
@@ -217,6 +268,7 @@ router.delete('/:id', async (req, res) => {
     if (!news) return res.status(404).json({ message: 'News post not found.' });
     await news.deleteOne();
     await deleteMany(news.images.map((i) => i.publicId));
+    if (news.video && news.video.kind === 'upload') await videoService.deleteVideo(news.video.publicId);
     logActivity(req, req.admin.role, 'news_deleted', news.title);
     res.json({ message: 'News deleted.' });
 });

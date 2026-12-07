@@ -22,6 +22,9 @@ const NEWS_LIMITS = {
     // Raw upload limit per image. The admin panel compresses images in the browser
     // first, and the server compresses again before anything reaches Cloudinary.
     imageBytes: 15 * 1024 * 1024,
+    // One video per post (YouTube link or uploaded file). Uploads go straight
+    // from the browser to Cloudinary; 100 MB is Cloudinary's free-plan limit.
+    videoBytes: 100 * 1024 * 1024,
 };
 
 const ROLES = {

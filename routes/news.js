@@ -3,10 +3,11 @@ const rateLimit = require('express-rate-limit');
 const News = require('../models/News');
 const { escapeRegex } = require('../utils/slugify');
 const { NEWS_CATEGORIES } = require('../config/constants');
+const { coverOf, videoKind } = require('../utils/newsMedia');
 
 const router = express.Router();
 
-const cardFields = 'title slug category summary images publishedAt readingMinutes views author';
+const cardFields = 'title slug category summary images video publishedAt readingMinutes views author';
 
 function toCard(doc) {
     return {
@@ -15,7 +16,8 @@ function toCard(doc) {
         slug: doc.slug,
         category: doc.category,
         summary: doc.summary,
-        cover: doc.images && doc.images[0] ? doc.images[0] : null,
+        cover: coverOf(doc),
+        videoKind: videoKind(doc),
         publishedAt: doc.publishedAt,
         readingMinutes: doc.readingMinutes,
         views: doc.views,

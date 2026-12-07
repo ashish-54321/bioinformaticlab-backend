@@ -6,6 +6,7 @@ const { requireSuperAdmin } = require('../../middleware/adminAuth');
 const siteStatus = require('../../services/siteStatus');
 const { logActivity } = require('../../utils/activity');
 const { ROLES } = require('../../config/constants');
+const { coverOf, videoKind } = require('../../utils/newsMedia');
 
 const router = express.Router();
 
@@ -37,7 +38,7 @@ router.get('/overview', async (req, res) => {
                 },
             },
         ]),
-        News.find().sort({ createdAt: -1 }).limit(5).select('title slug status views images createdAt publishedAt category').lean(),
+        News.find().sort({ createdAt: -1 }).limit(5).select('title slug status views images video createdAt publishedAt category').lean(),
     ]);
     const s = stats[0] || { total: 0, published: 0, drafts: 0, views: 0 };
     res.json({
@@ -49,7 +50,8 @@ router.get('/overview', async (req, res) => {
             status: n.status,
             views: n.views,
             category: n.category,
-            cover: n.images && n.images[0] ? n.images[0] : null,
+            cover: coverOf(n),
+            videoKind: videoKind(n),
             createdAt: n.createdAt,
             publishedAt: n.publishedAt,
         })),
